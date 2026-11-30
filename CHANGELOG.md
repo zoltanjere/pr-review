@@ -2,6 +2,13 @@
 
 This project follows [semantic versioning](https://semver.org/). A pipeline or terminal-output change bumps the minor version.
 
+## 0.18.0 (2026-11-26)
+
+- **Other reviewers' comments are checked:** every review now also reads what other people asked for on the PR: unresolved threads, *Changes requested* and *Comment* reviews and conversation comments, with their replies. Bots, approvals, resolved threads and the PR author's own comments are left out. One session on the check model, run only when something is left, marks each fixed, answered, still open or not a real request, and rates the open ones with verify's Must fix and Should fix rules. Open requests and questions appear under "Open from other reviewers"; nits don't. A still-open Must fix from someone else turns ✅ into ⚠️ and Comment only. Everything checked is saved in `…-others.md`.
+- **A failed review stops the run in the terminal view:** before, a failure in the side-by-side Reviews let Verify start without that review, and it crashed with `The "data" argument must be of type string…`. The error was also never raised. Now the other reviews finish, the later steps are skipped, and the review's own error is reported.
+- **A design choice the PR shows openly isn't a Must fix:** when the PR body or its commits describe a layout, location or approach that differs from the work item, verify asks whether the work-item owner agreed (Question) instead of confirming a Must fix that undoes it.
+- **code-review headings may carry a suffix:** `## Spec (AB#123)` now counts as the Spec section. A finished code-review was rejected for that alone.
+
 ## 0.17.0 (2026-11-25)
 
 - **Verify checks that the input reaches the code:** when a finding says a specific input breaks something, verify now starts its trace at the line that loads or passes that input (the path, config key or call), not at a file, function or key with the same name. Without that line the finding is rejected or made a Question. A run once confirmed a false Must fix because two files in different folders shared a name, and only the one that was fine went through the check.

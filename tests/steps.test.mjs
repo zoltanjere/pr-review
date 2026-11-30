@@ -148,3 +148,18 @@ test('the summary table shows a million tokens and more as M', async () => {
   assert.match(text, /review-digest\s+1 session\s+1\.0 premium\s+48k tokens/);
   assert.match(text, /total\s+2 sessions\s+2\.0 premium\s+1\.7M tokens/);
 });
+
+test('the listr2 path stops after a side-by-side group with a failure', async () => {
+  const { PassThrough } = await import('node:stream');
+  let slowDone = false;
+  let nextRan = false;
+  await assert.rejects(runSteps([
+    { title: 'Reviews', concurrent: true, steps: [
+      { title: 'fails', run: async () => { throw new Error('boom'); } },
+      { title: 'slow', run: async () => { await new Promise((resolve) => setTimeout(resolve, 20)); slowDone = true; return 'ok'; } },
+    ] },
+    { title: 'Verify', run: async () => { nextRan = true; } },
+  ], { live: true, renderer: 'test', output: new PassThrough() }), /boom/);
+  assert.equal(slowDone, true);
+  assert.equal(nextRan, false);
+});

@@ -16,6 +16,7 @@ import { choose, publishInTerminal } from './publish.mjs';
 import { watchCommand } from './watch-run.mjs';
 import { diffStats, formatSummary, renderSummary, SUMMARY_WORD_LIMIT, summaryWords } from './summary.mjs';
 import { followUpDigest, followUpLine, formatFollowUp, quietMentions, statusSummary, withNotice } from './follow-up.mjs';
+import { formatOthers, othersToRaise, withOthers } from './others.mjs';
 
 const STAGES = [...REVIEWERS, 'follow-up', 'scan', 'verified', 'digest', 'summary'].join('|');
 
@@ -132,6 +133,30 @@ export async function runPipeline(url, { root, adapters, progress, now = new Dat
   const reviews = {};
   const failures = [];
   const visibleWords = (text) => `${words(text.split(/<details\b/i)[0])} visible words`;
+  // Other reviewers' open comments (src/others.mjs), after Verify, kept apart
+  // from our findings. A failure here warns and the review goes on without them.
+  let others = { items: [] };
+  const raisedOf = (findings = []) => findings.filter((f) => f.status === 'Confirmed' || f.status === 'Question').map(({ title, location }) => ({ title, location }));
+  const othersSteps = (ours) => (adapters.otherComments ? [{
+    title: 'Other reviewers',
+    steps: [{
+      title: 'checking other reviewers\' comments',
+      run: async (ui) => {
+        use(ui);
+        try {
+          others = await adapters.otherComments(ours());
+        } catch (error) {
+          others = { items: [] };
+          ui.reporter.warn(`Other reviewers' comments not checked: ${error.message ?? error}`);
+          return 'not checked';
+        }
+        if (!others.items.length) return 'no open comments';
+        await save('others', formatOthers(others.items, others.dropped));
+        const raised = othersToRaise(others.items).length;
+        return detail(`${others.items.length} checked, ${raised} to raise`, 'checking other reviewers');
+      },
+    }],
+  }] : []);
   const fullSteps = () => [
     // Side by side; every successful review is saved before a failure stops the run.
     {
@@ -160,6 +185,7 @@ export async function runPipeline(url, { root, adapters, progress, now = new Dat
         await save('verified', verified.markdown);
       },
     },
+    ...othersSteps(() => raisedOf(verified.findings)),
     {
       title: 'Digest',
       steps: [{
@@ -167,7 +193,7 @@ export async function runPipeline(url, { root, adapters, progress, now = new Dat
         run: async (ui) => {
           use(ui);
           // A full review that replaced a follow-up says why, to the author.
-          digest = quietMentions(withNotice(await adapters.digest(verified.markdown, verified.findings), plan.notice));
+          digest = quietMentions(withNotice(withOthers(await adapters.digest(verified.markdown, verified.findings), others.items), plan.notice));
           await save('digest', digest);
           return detail(visibleWords(digest), 'review-digest');
         },
@@ -213,6 +239,7 @@ export async function runPipeline(url, { root, adapters, progress, now = new Dat
         await save('verified', verified.markdown);
       },
     },
+    ...othersSteps(() => [...plan.findings.map(({ title, location }) => ({ title, location })), ...raisedOf(verified.findings)]),
     {
       title: 'Digest',
       steps: [{
@@ -222,10 +249,10 @@ export async function runPipeline(url, { root, adapters, progress, now = new Dat
           // The skill writes only the new findings; the rest comes from code.
           const worth = verified.findings.some((f) => f.status === 'Question' || f.status === 'Confirmed');
           const newBody = worth ? (await adapters.digest(verified.markdown, verified.findings)).replace(/^\s*\*\*Verdict:\*\*[^\n]*\n*/, '') : '';
-          digest = quietMentions(await adapters.linkify(followUpDigest({
+          digest = quietMentions(withOthers(await adapters.linkify(followUpDigest({
             previous: plan.findings, statuses, newBody, newFindings: verified.findings,
             facts: { old: plan.old, head: plan.head, commits: plan.commits, chained: plan.chained, approved: plan.approved, merged: plan.merged, rebased: plan.rebased },
-          })));
+          })), others.items));
           await save('digest', digest);
           return detail(visibleWords(digest), worth ? 'review-digest' : undefined);
         },

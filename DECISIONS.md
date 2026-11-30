@@ -479,6 +479,21 @@ Each entry has three parts:
   - **One broken repository doesn't block the others:** a renamed repository or lost access is common and shouldn't hide the rest.
 - **Don't:** Add a per-repository filter key until one busy repository actually drowns the others.
 
+### 7.9 Other reviewers' open comments
+- **Decision:** after Verify, in a full review and a follow-up, `src/others.mjs` adds what other people asked for on the PR, kept apart from our findings.
+  - **Read in code:** one read-only GraphQL query (`OTHERS_QUERY`) for review threads with `isResolved` and `isOutdated`, each reviewer's latest review, and the conversation comments. `openRequests` keeps unresolved threads someone else started (whole, so the author's reply can answer them, outdated ones marked), latest *Changes requested* and *Comment* reviews with a body, and conversation comments, each with the later replies from the author and you. Left out: resolved threads, approvals and dismissed reviews, bots, you, and the author's own comments. At most `OTHERS_LIMIT` (15), newest first. Nothing left means no session.
+  - **Checked in one session** on the check model: Not a request, Fixed, Answered (accepted or disputed), Still open or Question. Open and disputed requests get a priority from `PRIORITY_RULES`, shared and not copied, judged from the code and not from the comment's tone. `same` names our finding that raises the same point. The comments go in through `others.json`, never in the prompt.
+  - **Digest, in code:** "Open from other reviewers", before `<details>`, as bullets (so a follow-up never reads them as our numbered findings), at most `OTHERS_SHOWN` (5): Must fix and Should fix requests still open or disputed, and open questions. A request we raised too is one line naming our finding.
+  - **Verdict:** a still-open Must fix from someone else turns ✅ into ⚠️ (Comment only) and adds "Plus 1 open must-fix from another reviewer." to the line. Their Should fix items and questions don't count toward `SHIP_SHOULD_FIX_LIMIT`.
+  - **Failure:** a failed read or session warns ("Other reviewers' comments not checked: …") and the run goes on without them.
+- **Why:**
+  - **Reviews ran in isolation:** a teammate's open "please change X" could sit right above our ✅ Approve without a word about it (user request, 2026-11-26).
+  - **Checked, not trusted:** a request may already be fixed without anyone resolving the thread, or be wrong. Trusting the GitHub state alone would block on stale threads (user choice: check, then decide).
+  - **⚠️, not 🔴:** the teammate already asked for the change. Our part is to not approve over it, not to request it a second time.
+  - **Kept apart from our counts:** their Should fix items don't push our Ship past the limit of 3, and their Minor points and nits stay out of the comment, the same bar our own findings meet (user decision: don't mix the two, and no nitpicks).
+  - **Bots are left out:** they aren't people asking for a change, and Copilot's reviewer would add a second, unverified review.
+- **Don't:** Merge their requests into verify's findings, or count them in our verdict counts.
+
 ## 8. Evaluation
 
 ### 8.1 How changes are judged

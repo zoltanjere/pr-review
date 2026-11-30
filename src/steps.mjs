@@ -59,11 +59,16 @@ function stepReporter(ui) {
   };
 }
 
-function listrTask(step) {
+// `failures` collects every failed step. Side-by-side steps all finish, but
+// no step starts after a failure: listr2 alone would go on past a side-by-side
+// group (exitOnError is off there) and would not report its errors.
+function listrTask(step, failures) {
+  const skip = () => failures.length > 0;
   if (step.steps) {
     return {
       title: step.title,
-      task: (ctx, task) => task.newListr(step.steps.map(listrTask), {
+      skip,
+      task: (ctx, task) => task.newListr(step.steps.map((inner) => listrTask(inner, failures)), {
         concurrent: Boolean(step.concurrent),
         exitOnError: !step.concurrent,
         rendererOptions: { collapseSubtasks: false },
@@ -72,6 +77,7 @@ function listrTask(step) {
   }
   return {
     title: step.title,
+    skip,
     rendererOptions: { persistentOutput: true, outputBar: Infinity },
     task: async (ctx, task) => {
       const c = palette(!process.env.NO_COLOR);
@@ -96,6 +102,9 @@ function listrTask(step) {
       try {
         const detail = await step.run(ui);
         task.title = `${step.title}${c.dim(` · ${[detail, seconds(Date.now() - start)].filter(Boolean).join(' · ')}`)}`;
+      } catch (error) {
+        failures.push(error);
+        throw error;
       } finally {
         clearInterval(timer);
       }
@@ -139,7 +148,8 @@ async function runPlain(steps, reporter, concurrent = false) {
 // own 'test' renderer, and `output` a stream to render into.
 export async function runSteps(steps, { live = isLive(), reporter = plainReporter(), renderer, output } = {}) {
   if (!live) return runPlain(steps, reporter);
-  const listr = new Listr(steps.map(listrTask), {
+  const failures = [];
+  const listr = new Listr(steps.map((step) => listrTask(step, failures)), {
     exitOnError: true,
     renderer: renderer ?? 'default',
     rendererOptions: {
@@ -148,9 +158,7 @@ export async function runSteps(steps, { live = isLive(), reporter = plainReporte
     },
   });
   await listr.run();
-  // Side-by-side groups don't stop on a failure; raise the first one here.
-  const failed = listr.errors?.find(Boolean);
-  if (failed) throw failed.error ?? failed;
+  if (failures.length) throw failures[0];
 }
 
 // A reporter the adapters can hold for the whole run while their lines go to

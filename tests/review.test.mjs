@@ -343,6 +343,51 @@ test('a follow-up with no new commits checks the replies only: no scan, no verif
   assert(notes.some((note) => note.includes('Follow-up of your review at `aaaaaaa`: no new commits, 1 finding to check.')));
 });
 
+// A full review whose own findings ship, with one comment from another reviewer.
+function othersAdapters(otherComments) {
+  const finding = { title: 'Backoff unbounded', location: 'retry.ts:3', status: 'Confirmed', priority: 'Should fix' };
+  const seen = [];
+  return {
+    seen,
+    adapters: {
+      prepare: async () => ({ checkout: 'fixture', cleanup: async () => {} }),
+      review: async () => 'review',
+      verify: async () => ({ markdown: 'verified', findings: [finding, { title: 'Dropped', status: 'Rejected', priority: '-' }] }),
+      digest: async () => '**Verdict:** ✅ Ship. 1 should-fix, none blocking.\n\n### Should fix\n1. 🟡 **Backoff unbounded**',
+      otherComments: async (ours) => { seen.push(ours); return otherComments(); },
+    },
+  };
+}
+const OTHER = { who: 'bob', url: 'https://github.com/acme/widget/pull/42#r1', where: 'a.ts:1', status: 'Still open', answer: '-', priority: 'Must fix', summary: 'Migration has no rollback', evidence: 'a.ts:1', remaining: 'Add a down step.' };
+
+test('another reviewer\'s open must-fix stops a Ship: Comment only, its own section, and a saved others stage', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pr-review-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { runPipeline } = await import('../src/review.mjs');
+  const { adapters, seen } = othersAdapters(async () => ({ items: [OTHER], dropped: 0 }));
+  const result = await runPipeline('https://github.com/acme/widget/pull/42', { root, adapters, now: NOW });
+  // Only our confirmed findings and questions are passed, to spot the same point.
+  assert.deepEqual(seen, [[{ title: 'Backoff unbounded', location: 'retry.ts:3' }]]);
+  assert.match(result.digest, /^\*\*Verdict:\*\* ⚠️ Changes recommended\. 1 should-fix\. Plus 1 open must-fix from another reviewer\./);
+  assert.match(result.digest, /### Open from other reviewers\n- 🔴 \*\*Migration has no rollback\*\* · `@bob`/);
+  const [date] = await readdir(root);
+  const files = (await readdir(join(root, date, 'widget-PR42'))).sort();
+  assert.deepEqual(files, ['1430-code-review.md', '1430-digest.md', '1430-others.md', '1430-ponytail-review.md', '1430-verified.md']);
+  assert.equal(result.digestPath.endsWith('1430-digest.md'), true);
+});
+
+test('when other reviewers\' comments can\'t be read, the review warns and goes on without them', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pr-review-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { runPipeline } = await import('../src/review.mjs');
+  const { adapters } = othersAdapters(async () => { throw new Error('GraphQL: Something went wrong'); });
+  const notes = [];
+  const result = await runPipeline('https://github.com/acme/widget/pull/42', { root, adapters, now: NOW, progress: (text) => notes.push(String(text)) });
+  assert.match(result.digest, /^\*\*Verdict:\*\* ✅ Ship\. 1 should-fix, none blocking\./);
+  assert.doesNotMatch(result.digest, /other reviewers/);
+  assert(notes.some((note) => note.includes('Other reviewers\' comments not checked: GraphQL: Something went wrong')));
+});
+
 test('--full reaches the plan, and a full review says why before the reviewers start', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'pr-review-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));

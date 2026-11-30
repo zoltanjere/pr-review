@@ -378,7 +378,23 @@ digest  ── verdict, a re-review notice for the author, still open, new, reso
   | GitHub no longer has the reviewed commit | the same |
 
 - **A rebase with no changes** is still a follow-up, not a full review: your findings apply to the same code, so it checks them against the replies and the current code, and the notice says `(rebased, no changes to the PR's code)`.
-- **Not tracked:** minor items from the earlier review (they were optional), and reviews by other people.
+- **Not tracked:** minor items from the earlier review (they were optional). Other people's comments are checked on their own, as in every review (below).
+
+### Other reviewers' comments
+
+Every review, full or follow-up, also reads what other people asked for on the PR, after Verify and apart from its own findings:
+
+- **Read in code, for free:** unresolved review threads, each reviewer's latest *Changes requested* or *Comment* review, and conversation comments, with the replies to them. Resolved threads, approvals, bots (Copilot's reviewer included), you and the PR author's own comments are left out. At most 15, newest first.
+- **Checked in one session** on the check model, only when something is left: each comment is *Not a request* (praise, a note, a nit), *Fixed*, *Answered* (accepted or disputed), *Still open* or an unanswered *Question*. Open and disputed requests are rated with the same Must fix, Should fix and Minor definitions as verify, from what the code shows, not from how strongly the comment is worded.
+- **In the comment:** open requests rated Should fix or Must fix, disputed answers and open questions, under their own heading. Minor points and nits stay out. A request our review already raised is one line:
+  ```
+  ### Open from other reviewers
+  - 🔴 **Migration has no rollback** · `@bob` · [comment](…)
+    Add a down step.
+  - `@carol` raised the same point as “Backoff has no upper bound”. [comment](…)
+  ```
+- **Verdict:** a still-open Must fix from someone else turns ✅ into ⚠️ Changes recommended, with Comment only recommended (`⚠️ Changes recommended. 1 should-fix. Plus 1 open must-fix from another reviewer.`). Their Should fix items and questions are listed, but don't count toward the limit of 3.
+- **Saved:** every comment checked, with its status and evidence, in `…-others.md`. When the comments can't be read, the terminal says so and the review goes on without them.
 
 ### PR summary
 
@@ -412,6 +428,7 @@ Each run writes four files to `reviews/<date>/<repo>-PR<number>/`, prefixed with
 |---|---|
 | `1430-ponytail-review.md`, `1430-code-review.md` | The raw reviews |
 | `1430-verified.md` | Every finding with status, priority, `file:line` evidence and fix |
+| `1430-others.md` | [Other reviewers' comments](#other-reviewers-comments) and what the check found, when there were open ones |
 | `1430-digest.md` | The PR comment |
 | `1430-summary.md` | A [PR summary](#pr-summary), when you asked for one (its own run, never posted) |
 

@@ -12,7 +12,7 @@ export const OTHERS_SHOWN = 5;
 const BODY_LIMIT = 2000;
 const LATER_REPLIES = 5;
 
-const human = (author) => Boolean(author?.login) && author.__typename !== 'Bot' && !/\[bot\]$/.test(author.login);
+export const human = (author) => Boolean(author?.login) && author.__typename !== 'Bot' && !/\[bot\]$/.test(author.login);
 const REVIEW_STATES = { CHANGES_REQUESTED: 'review (changes requested)', COMMENTED: 'review (comment)' };
 
 // The PR's review threads, latest reviews and conversation comments (one

@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { candidatePrs, choosePr, formatRows, aliasProblem, hiddenSummary, OPEN_SETTINGS, ownLabel, pickFromList, repoLabels, reviewedHead } from '../src/select.mjs';
+import { candidatePrs, choosePr, formatRows, aliasProblem, hiddenSummary, OPEN_SETTINGS, ownLabel, pickerRows, pickFromList, repoLabels, reviewedHead, toAnswer } from '../src/select.mjs';
 
 const ME = 'me';
 const HEAD = 'a7e50c828a1b2de30d5bec350ee37e1d368490ad';
@@ -158,7 +158,7 @@ test('f picks the highlighted PR for a full review; Enter leaves the choice to t
     term.press(...keys);
     assert.match(await url, /^https:\/\/github\.com\/acme\/widget\/pull\/4[23]$/);
     assert.deepEqual(choice, { full });
-    assert.match(term.text(), /Enter review or summary · f full review · s skip/);
+    assert.match(term.text(), /Enter review or summary · f full review · o open · s skip/);
   }
 });
 
@@ -540,4 +540,90 @@ test('readConfig: repository entries may be objects with an alias, checked like 
   await assert.rejects(read([{ repo: 'acme/widget', alias: 'has space' }]), /alias "has space" for acme\/widget: an alias may use letters/);
   await assert.rejects(read([{ repo: 'acme/widget', alias: 'x' }, { repo: 'acme/gadget', alias: 'X' }]), /alias "x" for acme\/widget: "x" is already used by acme\/gadget/);
   await assert.rejects(read([{ repo: 'acme/widget', alias: 3 }]), /must be text/);
+});
+
+// One own PR's activity as the GraphQL call returns it; times are hours on one day.
+const at = (hour) => `2026-11-30T${String(hour).padStart(2, '0')}:00:00Z`;
+const said = (login, hour, body = 'Why?', extra = {}) => ({ author: { login, __typename: 'User' }, createdAt: at(hour), body, ...extra });
+const reviewed = (login, hour, state, body = '') => ({ author: { login, __typename: 'User' }, submittedAt: at(hour), state, body });
+const commit = (hour, { parents = 1, login = ME } = {}) => ({ commit: { committedDate: at(hour), parents: { totalCount: parents }, author: { user: login ? { login } : null } } });
+const thread = (comments, isResolved = false) => ({ isResolved, comments: { nodes: comments } });
+const activity = ({ threads = [], reviews = [], comments = [], commits = [commit(1)] } = {}) => ({ data: { repository: { pullRequest: {
+  reviewThreads: { nodes: threads }, reviews: { nodes: reviews }, comments: { nodes: comments }, commits: { nodes: commits },
+} } } });
+
+test('each inline thread needs its own reply, a resolve or a later commit', () => {
+  const open = thread([said('alice', 5)]);
+  assert.equal(toAnswer(activity({ threads: [open, open, open] }), ME), 3);
+  // A reply in one thread, or in the conversation, leaves the others.
+  assert.equal(toAnswer(activity({ threads: [thread([said('alice', 5), said(ME, 6)]), open, open], comments: [said(ME, 7)] }), ME), 2);
+  assert.equal(toAnswer(activity({ threads: [thread([said('alice', 5)], true)] }), ME), 0);
+  // The reviewer came back after my reply.
+  assert.equal(toAnswer(activity({ threads: [thread([said('alice', 5), said(ME, 6), said('alice', 7)])] }), ME), 1);
+  assert.equal(toAnswer(activity({ threads: [open, open], commits: [commit(6)] }), ME), 0);
+});
+
+test('only my own later commits answer: not merges or other people\u2019s', () => {
+  const left = (commits) => toAnswer(activity({ threads: [thread([said('alice', 5)])], commits }), ME);
+  assert.equal(left([commit(6, { parents: 2 })]), 1);
+  assert.equal(left([commit(6, { login: 'alice' })]), 1);
+  // An email GitHub can't match to an account counts as mine.
+  assert.equal(left([commit(6, { login: null })]), 0);
+});
+
+test('conversation comments and review texts count, approvals too, until I comment later', () => {
+  const reviews = [reviewed('alice', 5, 'APPROVED', 'Nice, but rename this?'), reviewed('lee', 5, 'APPROVED')];
+  const comments = [said('sam', 6)];
+  assert.equal(toAnswer(activity({ reviews, comments }), ME), 2);
+  assert.equal(toAnswer(activity({ reviews, comments: [...comments, said(ME, 7)] }), ME), 0);
+  // A self-review posted by reviewpr answers nobody.
+  assert.equal(toAnswer(activity({ reviews: [...reviews, reviewed(ME, 8, 'COMMENTED', 'Reviewed at `a7e50c8` with AI assistance.')], comments }), ME), 2);
+});
+
+test('bots never need an answer, and an unreadable response is unknown, not zero', () => {
+  const bot = { ...said('copilot-pull-request-reviewer', 5), author: { login: 'copilot-pull-request-reviewer', __typename: 'Bot' } };
+  assert.equal(toAnswer(activity({ threads: [thread([bot])], comments: [bot, said('ci[bot]', 6)] }), ME), 0);
+  assert.equal(toAnswer({ data: { repository: { pullRequest: null } } }, ME), null);
+});
+
+test('my PRs with something to answer get a flag and come first; a failed check says so', async () => {
+  const own = (number) => pr(number, { author: { login: ME } });
+  const left = { 1: 0, 2: 2, 3: null };
+  const { prs } = await candidatePrs([own(1), own(2), own(3), own(4), pr(5)], ME, {
+    now: Date.parse('2026-11-30T10:00:00Z'),
+    toAnswerOn: async (number) => { if (number === 4) throw new Error('offline'); assert.notEqual(number, 5); return left[number]; },
+  });
+  const mine = prs.filter((item) => item.state.key === 'mine');
+  assert.deepEqual(mine.map((item) => [item.number, item.state.icon, item.state.label]), [
+    [2, '⚑', '2 to answer · no reviews yet'],
+    [4, '◆', 'no reviews yet · comments not checked'],
+    [3, '◆', 'no reviews yet · comments not checked'],
+    [1, '◆', 'no reviews yet'],
+  ]);
+  const { rows } = pickerRows(mine, 100, { color: true });
+  assert.deepEqual(rows[0], { heading: 'Your PRs', color: 'blue' });
+  assert.ok(rows[1].includes('\x1b[93m⚑'));
+  assert.ok(rows[1].includes('\x1b[93m2 to answer'));
+});
+
+test('o opens the highlighted PR in the browser and the list stays open', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pr-select-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = new EventEmitter();
+  let text = '';
+  const output = { isTTY: true, columns: 100, rows: 24, write: (chunk) => { text += chunk; } };
+  const opened = [];
+  const adapters = {
+    findClone: async () => {}, viewer: async () => ME, listOpenPrs: async () => [pr(42)], reviewCommit: async () => null,
+    openPr: async (repo, number) => { opened.push([repo, number]); if (opened.length > 1) throw new Error('no browser'); },
+  };
+  const picked = choosePr('acme/widget', adapters, { input, output, live: false, reporter: { start() {}, finish() {}, done() {}, fail() {}, waiting() {}, section() {}, note() {}, warn() {}, event() {}, close() {} }, statePath: join(dir, 'picker.json') });
+  while (!text.includes('#42')) await new Promise((done) => setTimeout(done, 5));
+  input.emit('keypress', 'o', { name: 'o' });
+  input.emit('keypress', 'o', { name: 'o' });
+  await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(opened, [['acme/widget', 42], ['acme/widget', 42]]);
+  assert.match(text, /couldn't open #42 \(no browser\)/);
+  input.emit('keypress', '', { name: 'return' });
+  assert.equal(await picked, 'https://github.com/acme/widget/pull/42');
 });

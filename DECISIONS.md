@@ -397,6 +397,13 @@ Each entry has three parts:
   - **Skip is local and ends on its own:** it must never write to GitHub, and a new commit is exactly when a skipped PR deserves another look.
 - **Don't:** Hide a PR because its reviewed commit is unknown.
 
+- **To answer on your own PRs:** an own PR with comments you haven't dealt with keeps its place under Your PRs but gets `⚑` in bright yellow, `2 to answer` in front of its label, and sorts first in the group (`toAnswer`). One read-only GraphQL call per own PR reads its threads, all reviews, comments and commits; no model.
+  - **Cleared by:** for an inline thread, your reply in it, a resolve or a later commit; for a conversation comment or a review's text, any later comment or commit of yours. Merge commits, other people's commits and reviewpr self-reviews clear nothing. A commit whose email GitHub can't match to an account counts as yours, since work commits often aren't matched.
+  - **Why:** `latestReviews` misses conversation comments, and an approval hides the comments that came with it. Threads are counted one by one so that answering one doesn't hide the others (user decision).
+  - **Commit times are committer dates,** so a rebase clears the flag. Accepted to keep the rule simple.
+  - **A failed call says `comments not checked`:** it must not look like nothing to do.
+  - **Don't:** Add a separate to-do group (user decision), or let a model judge whether a comment is settled. The flag only says "look at it".
+
 - **No new changes since your review:** after your review, a head that moved only by a rebase (compare status `diverged`) or only by merge commits gets a second look: the PR's own changes then and now (`compare/<base>...<commit>` for each) are compared per file by added and removed lines, ignoring positions and context; files without a patch by blob SHA. The same changes give the `unchanged` state (`rebased only`, `merged main only`), ranked after Updated, and watch doesn't notify it.
   - **Why:** a rebase or a conflict-resolving merge before the author works on your points looked like Fixes pushed, and notified you for nothing. Skip worked around it by hand, but you only knew after looking, and the next rebase ended it.
   - **Undecided stays visible:** a failed call, GitHub's 300-file compare limit, or anything not comparable keeps the row in Fixes pushed. A conflict resolution that touched the PR's own lines differs, which is right.

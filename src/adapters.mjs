@@ -604,6 +604,20 @@ const OTHERS_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   }
 }`;
 
+// Everything said on one of your own PRs, and its commits, for the picker's
+// "2 to answer" (toAnswer in src/select.mjs). All reviews, not the latest per
+// person: an approval must not hide the comment before it.
+const OWN_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewThreads(last: 100) { nodes { isResolved comments(last: 50) { nodes { author { login __typename } createdAt } } } }
+      reviews(last: 100) { nodes { author { login __typename } state body submittedAt } }
+      comments(last: 100) { nodes { author { login __typename } createdAt body } }
+      commits(last: 100) { nodes { commit { committedDate parents { totalCount } author { user { login } } } } }
+    }
+  }
+}`;
+
 export function formatVerified(checked) {
   if (!checked.length) return '# Verified review\n\nNo findings.';
   const order = [...STATUSES, 'Unchecked'];
@@ -1156,6 +1170,15 @@ export function createAdapters({ projectsRoot = dirname(projectRoot), tempRoot =
     async listOpenPrs(repo) {
       return JSON.parse(await execute('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '200',
         '--json', 'number,title,author,isDraft,headRefOid,baseRefName,latestReviews,reviewRequests,createdAt,updatedAt,mergeable']));
+    },
+    // One read-only query per own PR.
+    async ownActivity(repo, number) {
+      const [owner, name] = repo.split('/');
+      return JSON.parse(await execute('gh', ['api', 'graphql', '-f', `query=${OWN_QUERY}`, '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${number}`]));
+    },
+    // Opens the PR's page in the default browser.
+    async openPr(repo, number) {
+      await execute('gh', ['pr', 'view', String(number), '--repo', repo, '--web']);
     },
     // What a PR changes up to a commit: compare/<base>...<commit>, which diffs
     // from the merge base. Compared before and after a rebase (sameChanges).

@@ -5,6 +5,7 @@ import { palette, plainReporter, short } from './ui.mjs';
 import { isLive, runSteps } from './steps.mjs';
 import { isSkipped, loadState, saveState, skipKey } from './picker-state.mjs';
 import { ancestry, followUpMode, reviewState, sameChanges } from './follow-up.mjs';
+import { human } from './others.mjs';
 
 // Which open PRs still need your review, what state each is in, and an
 // arrow-key picker for them. Listing uses read-only gh calls only; no model is
@@ -40,6 +41,8 @@ export const STATES = {
   stale: { rank: 5, icon: '◌', heading: 'Waiting', color: null },
   mine: { rank: 6, icon: '◆', heading: 'Your PRs', color: 'blue' },
 };
+// One of your PRs with something to answer: same group, listed first.
+const TO_ANSWER = { rank: 5.9, icon: '⚑', color: 'yellowBright' };
 
 // Age of the PR's last activity, as a colour: fresh is green, a week old is
 // yellow, two weeks or more is red, so a PR nobody touched stands out.
@@ -78,6 +81,43 @@ export function ownLabel(pr, viewer) {
     .filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return [pr.isDraft ? 'draft' : null, ...(reviews.length ? reviews : ['no reviews yet']), pr.mergeable === 'CONFLICTING' ? 'conflicts' : null]
     .filter(Boolean).join(' · ');
+}
+
+// How many comments on your own PR you haven't dealt with, from its threads,
+// reviews, comments and commits (one GraphQL response); null when unreadable.
+// - An inline thread counts until you reply in it, it's resolved, or you commit.
+// - A conversation comment or a review's text, approvals too, counts until you
+//   comment anywhere later or commit. A reviewpr self-review is no answer.
+// - Merge commits and other people's commits don't count as yours; a commit
+//   whose email GitHub can't match to an account does.
+// Bots never need an answer.
+export function toAnswer(response, me) {
+  const pr = response?.data?.repository?.pullRequest;
+  if (!pr) return null;
+  const nodes = (list) => (list?.nodes ?? []).filter(Boolean);
+  const other = (item) => human(item.author) && item.author.login !== me;
+  const mine = (item) => item.author?.login === me;
+  // GitHub's times are all UTC in one format, so they compare as text.
+  const last = (times) => times.filter(Boolean).sort().at(-1) ?? '';
+  const pushed = last(nodes(pr.commits).map(({ commit }) => commit)
+    .filter((commit) => commit.parents.totalCount < 2 && [undefined, me].includes(commit.author?.user?.login))
+    .map((commit) => commit.committedDate));
+  const threads = nodes(pr.reviewThreads).map((thread) => ({ resolved: thread.isResolved, comments: nodes(thread.comments) }));
+  const reviews = nodes(pr.reviews).map((review) => ({ ...review, createdAt: review.submittedAt }));
+  const comments = nodes(pr.comments);
+  const spoke = last([...comments, ...threads.flatMap((thread) => thread.comments), ...reviews.filter((review) => !reviewedHead(review))]
+    .filter(mine).map((item) => item.createdAt));
+  const openThreads = threads.filter((thread) => !thread.resolved
+    && last(thread.comments.filter(other).map((c) => c.createdAt)) > last([pushed, ...thread.comments.filter(mine).map((c) => c.createdAt)]));
+  const openComments = [...comments, ...reviews].filter((item) => other(item) && String(item.body ?? '').trim() && item.createdAt > last([pushed, spoke]));
+  return openThreads.length + openComments.length;
+}
+
+// Your own PR's state with that count: undefined when it wasn't asked for,
+// null when the check failed, which must not look like nothing to do.
+function ownState(state, left) {
+  if (left === null) return { ...state, label: `${state.label} · comments not checked` };
+  return left ? { ...state, ...TO_ANSWER, label: `${left} to answer · ${state.label}`, labelColor: TO_ANSWER.color } : state;
 }
 
 export function prState(pr, viewer, { mine = null, covered = null, newer = null, unchanged = null, now = Date.now(), seenAt = null } = {}) {
@@ -138,12 +178,15 @@ export function prState(pr, viewer, { mine = null, covered = null, newer = null,
 const shownAge = (pr) => (Number.isFinite(pr.state.ageMs) ? pr.state.ageMs : Infinity);
 const byPriority = (a, b) => a.state.rank - b.state.rank || shownAge(a) - shownAge(b);
 
-export async function candidatePrs(prs, viewer, { commitOf = async () => null, commitsSince = async () => null, compareChanges = async () => null, now = Date.now(), seenAt = null } = {}) {
+export async function candidatePrs(prs, viewer, { commitOf = async () => null, commitsSince = async () => null, compareChanges = async () => null, toAnswerOn = async () => undefined, now = Date.now(), seenAt = null } = {}) {
   const hidden = { reviewed: 0, draft: 0, bot: 0 };
   const kept = [];
+  // What's left to answer on your own PRs, read at the same time.
+  const left = new Map(await Promise.all(prs.filter((pr) => pr.author?.login === viewer)
+    .map(async (pr) => [pr.number, await Promise.resolve().then(() => toAnswerOn(pr.number)).catch(() => null)])));
   for (const pr of prs) {
     // Your own PRs are listed (drafts too) for a self-review; your comments on them don't count as a review.
-    if (pr.author?.login === viewer) { kept.push({ ...pr, state: prState(pr, viewer, { now, seenAt }) }); continue; }
+    if (pr.author?.login === viewer) { kept.push({ ...pr, state: ownState(prState(pr, viewer, { now, seenAt }), left.get(pr.number)) }); continue; }
     if (pr.isDraft) { hidden.draft++; continue; }
     if (isBot(pr.author)) { hidden.bot++; continue; }
     const latest = (pr.latestReviews ?? []).filter((review) => review.author?.login === viewer).at(-1);
@@ -243,9 +286,10 @@ export function formatRows(prs, width = 100, { color = false, labels = null } = 
     const state = pr.state ?? { icon: ' ', label: '' };
     const when = ageWidth ? `${ageOf(pr).padEnd(ageWidth)}  ` : '';
     const title = short(pr.title ?? '', titleWidth);
-    const tail = state.label ? `${title.padEnd(titleWidth)}  ${state.label}` : title;
-    if (state.dim) return c.dim(`${state.icon} ${repo(pr)}${number(pr)}  ${when}${author(pr)}  ${tail}`);
     const paint = (name, part) => (name ? c[name](part) : part);
+    const label = state.dim ? state.label : paint(state.labelColor, state.label);
+    const tail = state.label ? `${title.padEnd(titleWidth)}  ${label}` : title;
+    if (state.dim) return c.dim(`${state.icon} ${repo(pr)}${number(pr)}  ${when}${author(pr)}  ${tail}`);
     return `${paint(state.color, state.icon)} ${repo(pr, c.dim)}${number(pr)}  ${paint(ageColor(state.ageMs), when)}${author(pr)}  ${tail}`;
   });
 }
@@ -356,7 +400,7 @@ export function pickerRows(prs, width, { color = false, skipped = () => false, m
   shown.forEach((pr, i) => {
     if (pr.state.heading !== group) {
       group = pr.state.heading;
-      rows.push({ heading: group, color: pr.state.color });
+      rows.push({ heading: group, color: STATES[pr.state.key].color });
       map.push(null);
     }
     rows.push(lines[i]);
@@ -387,6 +431,11 @@ export async function scanRepo(repo, adapters, { now = Date.now(), seenAt = null
     commitsSince: (number, base, head) => {
       status(`counting new commits on #${number}`);
       return adapters.commitsSince?.(repo, base, head) ?? null;
+    },
+    toAnswerOn: async (number) => {
+      if (!adapters.ownActivity) return undefined;
+      status(`checking comments on your #${number}`);
+      return toAnswer(await adapters.ownActivity(repo, number), viewer);
     },
     compareChanges: async (number, base, covered, head) => {
       if (!adapters.prChanges || !base) return null;
@@ -528,6 +577,16 @@ export async function choosePr(repoOrRepos, adapters, { input, output = process.
     },
     // Enter decides follow-up or full review itself; f always runs a full one.
     f: (index) => (view.map[index] ? (full = true, { choose: true }) : undefined),
+    // The list stays open; only a failure changes it, in the title.
+    o: (index) => {
+      const pr = view.map[index];
+      if (!pr) return undefined;
+      Promise.resolve().then(() => adapters.openPr(pr.repo, pr.number)).catch((error) => {
+        const current = build(view.map[control.index()]);
+        control.update({ ...current, title: `${current.title} · ⚠ couldn't open #${pr.number} (${short(error.message, 60)})` });
+      });
+      return undefined;
+    },
     ...(watch ? { r: () => { watch.refresh(); return undefined; } } : {}),
     ...(settings ? { c: () => ({ exit: OPEN_SETTINGS }) } : {}),
   };
@@ -545,7 +604,7 @@ export async function choosePr(repoOrRepos, adapters, { input, output = process.
   const first = build(null);
   const picked = await pickFromList(first.title, first.rows, {
     input, output, initial: first.index, actions, control, onMove: watch ? onMove : undefined, status,
-    hint: `Enter review or summary · f full review · s skip until it changes · a show skipped${watch ? ' · r refresh' : ''}${settings ? ' · c settings' : ''} · q ${watch ? 'quit' : 'cancel'}`,
+    hint: `Enter review or summary · f full review · o open · s skip until it changes · a show skipped${watch ? ' · r refresh' : ''}${settings ? ' · c settings' : ''} · q ${watch ? 'quit' : 'cancel'}`,
   }).finally(() => unsubscribe?.());
   if (picked === OPEN_SETTINGS) return OPEN_SETTINGS;
   if (picked === null || !view.map[picked]) {

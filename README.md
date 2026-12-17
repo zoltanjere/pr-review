@@ -145,7 +145,7 @@ The picker shows the current setting above its keys: `Provider: Claude Code · M
 `reviewpr` without a URL lists the open PRs of your `repositories` that you haven't reviewed yet, plus ones with new commits since your review, grouped by what needs you most:
 
 ```
-acme/widget: 6 to review, 1 yours, 1 skipped (9 open; hidden: 1 draft)
+acme/widget: 6 to review, 2 yours, 1 skipped (10 open; hidden: 1 draft)
   Fixes pushed
 ❯ ⟳ #61  2h   octo-dev   fix: resume uploads after a dropped connection  3 new commits
   ⟳ #57  1d   sam-codes  feat: retry budget per tenant                   1 new commit · full review: history rewritten
@@ -161,6 +161,7 @@ acme/widget: 6 to review, 1 yours, 1 skipped (9 open; hidden: 1 draft)
   · #49  4d   sam-codes  docs: explain chunk sizes
   ◌ #31  23d  lee-park   feat: offline mode                              idle
   Your PRs
+  ⚑ #72  3h   me         feat: pause an upload                           2 to answer · 1 approval
   ◆ #70  1d   me         feat: retry budget per tenant                   1 approval · conflicts
 ```
 
@@ -174,13 +175,18 @@ acme/widget: 6 to review, 1 yours, 1 skipped (9 open; hidden: 1 draft)
   - **Waiting:** the rest. **◌** marks PRs idle for 14 days or more.
   - **◆ Your PRs:** your own open PRs, drafts included, for a self-review.
     - The label shows what others did (`2 approvals · 1 change request · conflicts`), and your own comments never mark them as reviewed.
+    - **⚑ 2 to answer:** comments from other people that you haven't dealt with, also when they approved. These PRs come first in the group, with the flag and label in bright yellow.
+      - An inline thread counts until you reply in it, it's resolved, or you commit after it. Answering one of three leaves `2 to answer`.
+      - A conversation comment or a review's text counts until you comment anywhere on the PR, or commit, after it. A self-review posted by reviewpr doesn't count as an answer.
+      - Merging the base branch in isn't a commit here. A rebase is, because it re-dates your commits.
+      - Bots and approvals without text don't count. `comments not checked` means GitHub couldn't be read for that PR.
     - GitHub doesn't let you approve or request changes on your own PR, so a self-review posts as a comment. Its verdict line reads `Self-review: ✅ Ship.` or `Self-review: 🔴 Fix before merge.`.
 - **Age:** the column after the PR number says how long ago its activity was: opened for New, updated for Updated, the last new commit for Fixes pushed.
   - It's coloured green under a day, plain up to a week, yellow from a week and red from two weeks.
   - Details such as `3 new commits` follow the titles, and rows are at most 100 columns wide, so nothing drifts to the far edge of a wide terminal.
 - **Colours:** the icon and the group heading carry the state's colour. Without colour, the icons, ages and labels carry the same information.
 - **Hidden:** other people's drafts and bot PRs.
-- **Keys:** `↑`/`↓` move, Enter picks the PR, `f` starts a full review straight away, `c` opens [Settings](#settings), and `q` cancels.
+- **Keys:** `↑`/`↓` move, Enter picks the PR, `f` starts a full review straight away, `o` opens the PR in your browser (the list stays open), `c` opens [Settings](#settings), and `q` cancels.
   - **After Enter,** a small menu asks what to do: **Review it** (the default, so Enter twice reviews as before, a follow-up where possible), **Summarise it first** (see [PR summary](#pr-summary)), or **Back to the list**.
   - **Other keys:** `s` skips the highlighted PR until its author pushes a new commit, and `a` shows skipped PRs again (press `s` on one to unskip it).
 - **Several repositories:** their PRs share one list, in the same groups and order, so the most urgent PR comes first whichever repository it's in. A column after the icon names the repository:

@@ -894,6 +894,18 @@ test('a bare #N that GitHub returns 404 for is dropped quietly; an explicit refe
   assert.match(context.references[0].error, /HTTP 404/);
 });
 
+test('your own PR\u2019s comments are read with one query, and o opens the PR page', async () => {
+  const calls = [];
+  const adapters = createAdapters({ execute: async (command, args) => { calls.push([command, ...args]); return '{"data":{}}'; }, progress: () => {} });
+  assert.deepEqual(await adapters.ownActivity('acme/widget', 7), { data: {} });
+  await adapters.openPr('acme/widget', 7);
+  assert.deepEqual(calls[0].slice(0, 3), ['gh', 'api', 'graphql']);
+  assert.match(calls[0][4], /^query=query\(/);
+  assert.deepEqual(calls[0].slice(5), ['-f', 'owner=acme', '-f', 'repo=widget', '-F', 'number=7']);
+  assert.deepEqual(calls[1], ['gh', 'pr', 'view', '7', '--repo', 'acme/widget', '--web']);
+  assert.equal(calls.length, 2);
+});
+
 test('watch reads open PRs with mergeable, and a departed PR outcome with one read-only call', async () => {
   const calls = [];
   const execute = async (command, args) => {

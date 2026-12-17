@@ -2,6 +2,11 @@
 
 This project follows [semantic versioning](https://semver.org/). A pipeline or terminal-output change bumps the minor version.
 
+## 0.19.0 (2026-12-03)
+
+- **Your PRs show what needs an answer:** a bright yellow `⚑` and `2 to answer` mark your own PRs with comments you haven't dealt with, whether or not the commenter approved, and those PRs come first in Your PRs. An inline thread counts until you reply in it, it's resolved or you commit; conversation comments and review texts count until you comment or commit later. Bots, approvals without text and merges of the base branch don't count. It costs one read-only call per own PR and no model. If that call fails, the row says `comments not checked`.
+- **`o` opens the highlighted PR in your browser:** the list stays open.
+
 ## 0.18.0 (2026-11-26)
 
 - **Other reviewers' comments are checked:** every review now also reads what other people asked for on the PR: unresolved threads, *Changes requested* and *Comment* reviews and conversation comments, with their replies. Bots, approvals, resolved threads and the PR author's own comments are left out. One session on the check model, run only when something is left, marks each fixed, answered, still open or not a real request, and rates the open ones with verify's Must fix and Should fix rules. Open requests and questions appear under "Open from other reviewers"; nits don't. A still-open Must fix from someone else turns ✅ into ⚠️ and Comment only. Everything checked is saved in `…-others.md`.
